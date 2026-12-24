@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bản đồ Giám sát &amp; Lịch Tạm ngừng Cung cấp điện | EVNCPC CSKH</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" crossorigin="" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Minimalist High-Contrast Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-emblem" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none">
+            <rect width="32" height="32" rx="7" fill="#002992" />
+            <path d="M17.8 6L9 17.5H15.6L14.2 26L23 14.5H16.4L17.8 6Z" fill="#FFFFFF" />
+          </svg>
+        </div>
+        <div class="brand-titles">
+          <div class="brand-org">Tổng công ty Điện lực miền Trung (EVNCPC)</div>
+          <h1 class="brand-module">Tra cứu &amp; Lịch tạm ngừng cung cấp điện</h1>
+        </div>
+      </div>
+
+      <div class="header-search">
+        <div class="search-box">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8" />
+            <line x1="21" y1="21" x2="16.65" y2="16.65" stroke-linecap="round" />
+          </svg>
+          <input
+            id="searchInput"
+            type="text"
+            placeholder="Nhập chính xác Mã khách hàng (PP...) hoặc tên trạm..."
+            autocomplete="off"
+          />
+          <button id="clearSearchBtn" class="icon-clear hidden" type="button" aria-label="Xóa tìm kiếm">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18" stroke-linecap="round" />
+              <line x1="6" y1="6" x2="18" y2="18" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div class="sync-indicator" title="Thời điểm đồng bộ dữ liệu vận hành gần nhất">
+          <span class="sync-dot"></span>
+          <span id="updatedAtText">Đồng bộ: --</span>
+        </div>
+
+        <button id="reportOutageBtn" class="btn btn-report" type="button">
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" stroke-linecap="round" stroke-linejoin="round"/>
+            <line x1="12" y1="9" x2="12" y2="13" stroke-linecap="round"/>
+            <line x1="12" y1="17" x2="12.01" y2="17" stroke-linecap="round"/>
+          </svg>
+          <span>Báo mất điện</span>
+        </button>
+
+        <a href="tel:19001909" class="hotline-badge" title="Tổng đài Chăm sóc khách hàng Điện lực miền Trung 24/7">
+          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M22 16.92v3a2 2 0 01-2.18 2 19.79 19.79 0 01-8.63-3.07 19.5 19.5 0 01-6-6 19.79 19.79 0 01-3.07-8.67A2 2 0 014.11 2h3a2 2 0 012 1.72c.127.96.361 1.903.7 2.81a2 2 0 01-.45 2.11L8.09 9.91a16 16 0 006 6l1.27-1.27a2 2 0 012.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0122 16.92z" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span id="headerHotline">1900 1909</span>
+        </a>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="main-layout">
+      <!-- Left Customer Panel -->
+      <aside class="sidebar">
+        <!-- Area Selectors -->
+        <section class="lookup-panel">
+          <div class="area-selectors">
+            <div class="select-field">
+              <label for="unitSelect">Đơn vị điện lực</label>
+              <select id="unitSelect">
+                <option value="all" id="unitDefaultOpt">PC Đà Nẵng</option>
+              </select>
+            </div>
+            <div class="select-field">
+              <label for="wardSelect">Phường / Khu vực</label>
+              <select id="wardSelect">
+                <option value="all">Tất cả khu vực</option>
+              </select>
+            </div>
+          </div>
+        </section>
+
+        <!-- Customer Lookup Result Banner (appears when searching Customer ID / Name) -->
+        <section id="customerCard" class="customer-result hidden" aria-live="polite"></section>
+
+        <!-- Navigation Tabs -->
+        <div class="nav-tabs" role="tablist">
+          <button class="tab-btn active" data-tab="stations" role="tab" aria-selected="true" type="button">
+            <span>Trạm biến áp</span>
+            <span class="tab-badge" id="tabStationsCount">0</span>
+          </button>
+          <button class="tab-btn" data-tab="schedules" role="tab" aria-selected="false" type="button">
+            <span>Lịch tạm ngừng cấp điện</span>
+            <span class="tab-badge" id="tabSchedulesCount">0</span>
+          </button>
+        </div>
+
+        <!-- Tab 1: Substations -->
+        <div id="panelStations" class="tab-panel active">
+          <div class="filter-strip">
+            <button class="chip-filter active" data-filter="all" type="button">Tất cả</button>
+            <button class="chip-filter" data-filter="outage" type="button">Đang mất điện</button>
+            <button class="chip-filter" data-filter="scheduled" type="button">Có lịch cắt</button>
+            <button class="chip-filter" data-filter="normal" type="button">Ổn định</button>
+          </div>
+          <div id="stationList" class="record-list"></div>
+        </div>
+
+        <!-- Tab 2: Outage Schedule -->
+        <div id="panelSchedules" class="tab-panel">
+          <div class="filter-strip" id="scheduleTypeBar">
+            <button class="sched-chip active" data-sfilter="all" type="button">Tất cả</button>
+            <button class="sched-chip" data-sfilter="outage" type="button">Sự cố hiện tại</button>
+            <button class="sched-chip" data-sfilter="scheduled" type="button">Kế hoạch sắp tới</button>
+          </div>
+          <div id="scheduleList" class="record-list"></div>
+        </div>
+      </aside>
+
+      <!-- Map Stage -->
+      <section class="map-stage">
+        <div id="map" aria-label="Bản đồ giám sát trạm biến áp EVNCPC"></div>
+
+        <!-- Top-Left Map Controls (aligned beside MapLibre zoom) -->
+        <div class="map-toolbar-left">
+          <button id="fitAllBtn" class="map-pill-btn" type="button" title="Thu phóng toàn bộ khu vực">
+            <svg class="icon-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="15 3 21 3 21 9" />
+              <polyline points="9 21 3 21 3 15" />
+              <line x1="21" y1="3" x2="14" y2="10" />
+              <line x1="3" y1="21" x2="10" y2="14" />
+            </svg>
+            <span>Toàn vùng</span>
+          </button>
+
+          <button id="toggleZonesBtn" class="map-pill-btn active" type="button" title="Ẩn/hiện mảng màu đa giác khu vực cấp điện của từng trạm">
+            <svg class="icon-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2" />
+            </svg>
+            <span>Vùng mất điện</span>
+          </button>
+
+          <button id="toggleLabelsBtn" class="map-pill-btn active" type="button" title="Ẩn/hiện nhãn tên trạm biến áp">
+            <svg class="icon-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M20.59 13.41l-7.17 7.17a2 2 0 01-2.83 0L2 12V2h10l8.59 8.59a2 2 0 010 2.82z" />
+              <line x1="7" y1="7" x2="7.01" y2="7" />
+            </svg>
+            <span>Tên trạm</span>
+          </button>
+
+          <button id="locateMeBtn" class="map-pill-btn" type="button" title="Định vị GPS vị trí hiện tại của bạn và tìm trạm điện gần nhất">
+            <svg class="icon-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke-linecap="round" />
+              <circle cx="12" cy="12" r="7" />
+            </svg>
+            <span>Vị trí của tôi</span>
+          </button>
+        </div>
+
+        <!-- Bottom-Left Basemap + Compact Legend Bar -->
+        <div class="map-bottom-bar">
+          <div class="map-legend-card">
+            <div class="legend-row">
+              <span class="legend-entry"><i class="zone-swatch swatch-outage"></i> Đang mất điện</span>
+              <span class="legend-entry"><i class="zone-swatch swatch-scheduled"></i> Lịch tạm ngừng</span>
+              <span class="legend-entry"><i class="status-dot dot-normal"></i> Đang ổn định</span>
+            </div>
+          </div>
+
+          <div class="basemap-bar" role="group" aria-label="Chế độ nền bản đồ Vector">
+            <button class="bm-btn active" data-basemap="positron" type="button">Tối giản</button>
+            <button class="bm-btn" data-basemap="bright" type="button">Chi tiết</button>
+            <button class="bm-btn" data-basemap="satellite" type="button">Vệ tinh</button>
+          </div>
+        </div>
+
+        <!-- Subtle Toast Notification (e.g. GPS status) -->
+        <div id="mapToast" class="map-toast hidden" role="status" aria-live="polite"></div>
+
+        <!-- Station Detail Panel -->
+        <aside id="detailDrawer" class="detail-drawer hidden" aria-label="Thông tin chi tiết trạm biến áp"></aside>
+      </section>
+    </main>
+  </div>
+
+  <!-- Customer Outage Check & Report Modal -->
+  <div id="reportModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="reportModalTitle">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <div>
+          <h2 id="reportModalTitle">Kiểm tra &amp; Báo mất điện trực tuyến</h2>
+          <p>Nhập Mã khách hàng để kiểm tra nhanh tình trạng trạm trước khi gửi yêu cầu</p>
+        </div>
+        <button id="closeReportBtn" class="icon-btn" type="button" aria-label="Đóng">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="18" y1="6" x2="6" y2="18" stroke-linecap="round" />
+            <line x1="6" y1="6" x2="18" y2="18" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label for="reportCustInput">Mã khách hàng (trên hóa đơn / tin nhắn EVNCPC)</label>
+          <div class="inline-check">
+            <input id="reportCustInput" type="text" placeholder="Ví dụ: PP01000118053" autocomplete="off" />
+            <button id="checkCustStatusBtn" class="btn btn-primary" type="button">Kiểm tra</button>
+          </div>
+        </div>
+        <div id="reportCheckResult" class="report-result-box">
+          Nhập Mã khách hàng và nhấn <strong>Kiểm tra</strong> để hệ thống đối chiếu trạng thái vận hành tại trạm biến áp cấp điện cho Quý khách.
+        </div>
+        <div class="report-channels">
+          <div class="channel-note">
+            Trường hợp trạm biến áp vẫn hiển thị <strong>Cấp điện ổn định</strong> nhưng nhà Quý khách bị mất điện (sự cố nhánh lẻ/aptomat hộ gia đình), vui lòng liên hệ trực tiếp:
+          </div>
+          <div class="channel-actions">
+            <a href="tel:19001909" class="btn btn-primary">Gọi Tổng đài 1900 1909</a>
+            <a href="https://cskh.cpc.vn" target="_blank" rel="noopener noreferrer" class="btn btn-ghost">Cổng CSKH cskh.cpc.vn</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
