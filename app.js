@@ -293,7 +293,7 @@
 
   function syncSemanticZoomClass() {
     if (!mapContainerEl) return;
-    const isFar = map.getZoom() < 13.8;
+    const isFar = map.getZoom() < 13.3;
     mapContainerEl.classList.toggle("map-zoom-far", isFar);
   }
 
@@ -717,6 +717,17 @@
         maxZoom: 16.4,
         duration: animate ? 650 : 0,
       });
+      // Guarantee station click always zooms into detail tier (>= 14.8) so icons & customer dots are crisp
+      map.once("moveend", () => {
+        if (map.getZoom() < 14.8) {
+          map.easeTo({
+            center: [s.lon, s.lat],
+            zoom: 15.2,
+            padding: getMapPadding(),
+            duration: 350,
+          });
+        }
+      });
     } else {
       map.easeTo({
         center: [s.lon, s.lat],
@@ -771,7 +782,6 @@
             ${meta.svg}
             <span class="marker-far-num">${s.customer_count}</span>
           </div>
-          <span class="marker-count-badge">${s.customer_count}</span>
           ${labelHtml}
         </div>
       `;
@@ -915,13 +925,10 @@
       return;
     }
 
-    const topOutageId = (list.find((x) => x.status === "outage") || {}).id;
-
     els.stationList.innerHTML = list
       .map((s) => {
         const meta = statusMeta(s.status);
         const isSelected = state.selectedStationId === s.id;
-        const isTopImpact = s.status === "outage" && s.id === topOutageId && list.filter((x) => x.status === "outage").length > 1;
         const timeInfo =
           s.status === "outage"
             ? `Dự kiến có điện: <strong>${shortTime(s.est_restore)}</strong>`
@@ -935,7 +942,6 @@
               <div>
                 <div class="record-title">TBA ${s.name}</div>
                 <div class="record-sub">${s.ward}</div>
-                ${isTopImpact ? `<div class="impact-tag">Ảnh hưởng nhiều khách hàng nhất</div>` : ""}
               </div>
               <span class="status-pill ${meta.pillClass}">${meta.label}</span>
             </div>
@@ -1097,10 +1103,6 @@
           <div class="meta-tile">
             <div class="meta-tile-label">Quy mô ảnh hưởng</div>
             <div class="meta-tile-val">${s.customer_count} khách hàng</div>
-          </div>
-          <div class="meta-tile" style="grid-column: 1 / -1;">
-            <div class="meta-tile-label">Định vị khách hàng trên bản đồ</div>
-            <div class="meta-tile-val">${s.geocoded_count || 0}/${s.customer_count} KH theo địa chỉ/tuyến đường · Còn lại phân bố quanh trạm</div>
           </div>
         </div>
 
