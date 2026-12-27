@@ -910,6 +910,14 @@ body {
   box-shadow: 0 0 0 1px var(--ink-secondary);
 }
 
+.heat-swatch {
+  width: 14px;
+  height: 10px;
+  border-radius: 999px;
+  display: inline-block;
+  background: radial-gradient(circle, rgba(153, 27, 27, 0.9) 25%, rgba(251, 146, 60, 0.55) 70%, rgba(254, 215, 170, 0.25) 100%);
+}
+
 .impact-tag {
   display: inline-block;
   margin-top: 5px;

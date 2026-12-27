@@ -132,6 +132,7 @@
     matchedCustomer: null,
     matchedCustomersList: [],
     drawerCustQuery: "",
+    showHeatmap: true,
     showCustomers: true,
     showLabels: true,
     demoMode: false,
@@ -153,6 +154,7 @@
     panelStations: document.getElementById("panelStations"),
     panelSchedules: document.getElementById("panelSchedules"),
     fitAllBtn: document.getElementById("fitAllBtn"),
+    toggleHeatmapBtn: document.getElementById("toggleHeatmapBtn"),
     toggleCustomersBtn: document.getElementById("toggleCustomersBtn"),
     toggleLabelsBtn: document.getElementById("toggleLabelsBtn"),
     locateMeBtn: document.getElementById("locateMeBtn"),
@@ -485,14 +487,81 @@
     if (map.getSource("customer-points")) {
       map.getSource("customer-points").setData(custGeoJSON);
       syncCustomerDotsVisibility();
+      syncHeatmapVisibility();
       return;
     }
 
-    // 1. All 152 Customer Dots (Semantic Zoom: hidden at far zoom < 13.8, smooth appear & scale at >= 13.8)
+    const beforeLabelId = findFirstSymbolLayerId();
+
+    // 1. Customer Points GeoJSON Source (powers both Heatmap at far zoom & Dots at close zoom)
     map.addSource("customer-points", {
       type: "geojson",
       data: custGeoJSON,
     });
+
+    // 1a. Monochrome Warm Customer Density Heatmap (visible at far/mid zoom, fades out smoothly >= 14.6)
+    map.addLayer(
+      {
+        id: "customers-heatmap",
+        type: "heatmap",
+        source: "customer-points",
+        maxzoom: 15.5,
+        paint: {
+          "heatmap-weight": 1,
+          "heatmap-intensity": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            11.5,
+            0.85,
+            13.5,
+            1.25,
+            14.8,
+            1.5,
+          ],
+          "heatmap-color": [
+            "interpolate",
+            ["linear"],
+            ["heatmap-density"],
+            0,
+            "rgba(255, 255, 255, 0)",
+            0.18,
+            "rgba(254, 215, 170, 0.42)",
+            0.42,
+            "rgba(251, 146, 60, 0.62)",
+            0.70,
+            "rgba(220, 38, 38, 0.78)",
+            1.0,
+            "rgba(153, 27, 27, 0.90)",
+          ],
+          "heatmap-radius": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            11.5,
+            18,
+            13.5,
+            30,
+            15.0,
+            38,
+          ],
+          "heatmap-opacity": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            13.8,
+            0.84,
+            14.6,
+            0.35,
+            15.2,
+            0.0,
+          ],
+        },
+      },
+      beforeLabelId
+    );
+
+    // 1b. All 152 Customer Dots (Semantic Zoom: hidden at far zoom < 13.8, smooth appear & scale at >= 13.8)
 
     map.addLayer({
       id: "customers-dots",
@@ -571,8 +640,15 @@
       },
     });
 
+    syncHeatmapVisibility();
     syncCustomerDotsVisibility();
     renderCustomerPinAndLink();
+  }
+
+  function syncHeatmapVisibility() {
+    if (map.getLayer("customers-heatmap")) {
+      map.setLayoutProperty("customers-heatmap", "visibility", state.showHeatmap ? "visible" : "none");
+    }
   }
 
   function syncCustomerDotsVisibility() {
@@ -1330,6 +1406,12 @@
     syncFilterChips();
     renderAll();
     fitVisibleStations(true);
+  });
+
+  els.toggleHeatmapBtn.addEventListener("click", () => {
+    state.showHeatmap = !state.showHeatmap;
+    els.toggleHeatmapBtn.classList.toggle("active", state.showHeatmap);
+    syncHeatmapVisibility();
   });
 
   els.toggleCustomersBtn.addEventListener("click", () => {
