@@ -9,6 +9,7 @@
   let stations = JSON.parse(JSON.stringify(raw.stations));
   const encryptedCustomers = raw.customers || [];
   const customerIndex = new Map(encryptedCustomers.map((c) => [c.h, c]));
+  const customerPoints = raw.customer_points || [];
 
   // Pure-JS SHA-256 (works on HTTPS, localhost, and file:// without WebCrypto restrictions)
   const SHA256_K = new Uint32Array([
@@ -131,7 +132,7 @@
     matchedCustomer: null,
     matchedCustomersList: [],
     drawerCustQuery: "",
-    showZones: true,
+    showCustomers: true,
     showLabels: true,
     demoMode: false,
     basemap: "positron",
@@ -152,7 +153,7 @@
     panelStations: document.getElementById("panelStations"),
     panelSchedules: document.getElementById("panelSchedules"),
     fitAllBtn: document.getElementById("fitAllBtn"),
-    toggleZonesBtn: document.getElementById("toggleZonesBtn"),
+    toggleCustomersBtn: document.getElementById("toggleCustomersBtn"),
     toggleLabelsBtn: document.getElementById("toggleLabelsBtn"),
     locateMeBtn: document.getElementById("locateMeBtn"),
     mapToast: document.getElementById("mapToast"),
@@ -276,18 +277,25 @@
 
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-left");
 
-  const hoverPopup = new maplibregl.Popup({
+  const customerHoverPopup = new maplibregl.Popup({
     closeButton: false,
     closeOnClick: false,
-    className: "zone-hover-popup",
-    offset: 12,
+    className: "cust-hover-popup",
+    offset: 10,
   });
 
+  const mapContainerEl = document.getElementById("map");
   let activeMarkers = [];
   let userGpsMarker = null;
   let selectedCustomerMarker = null;
   let toastTimer = null;
   let mapReady = false;
+
+  function syncSemanticZoomClass() {
+    if (!mapContainerEl) return;
+    const isFar = map.getZoom() < 13.8;
+    mapContainerEl.classList.toggle("map-zoom-far", isFar);
+  }
 
   function showMapToast(msg, durationMs = 4500) {
     if (!els.mapToast) return;
@@ -345,10 +353,35 @@
         });
 
         const inDaNangBounds = lon >= 107.9 && lon <= 108.42 && lat >= 15.9 && lat <= 16.24;
-        if (inDaNangBounds) {
+        if (inDaNangBounds && nearest) {
+          if (minDist < 300) {
+            // Very close to substation -> street-level detail zoom
+            map.easeTo({
+              center: [lon, lat],
+              zoom: 16.5,
+              padding: getMapPadding(),
+              duration: 700,
+            });
+          } else {
+            // Smart framing: enclose both user GPS dot and nearest substation
+            const gpsBounds = new maplibregl.LngLatBounds();
+            gpsBounds.extend([lon, lat]);
+            gpsBounds.extend([nearest.lon, nearest.lat]);
+            map.fitBounds(gpsBounds, {
+              padding: {
+                top: 90,
+                bottom: 100,
+                left: 90,
+                right: state.selectedStationId && window.innerWidth > 768 ? 460 : 90,
+              },
+              maxZoom: 16.2,
+              duration: 700,
+            });
+          }
+        } else if (inDaNangBounds) {
           map.easeTo({
             center: [lon, lat],
-            zoom: 15.6,
+            zoom: 15.8,
             padding: getMapPadding(),
             duration: 700,
           });
@@ -381,26 +414,28 @@
     );
   }
 
-  function buildZonesGeoJSON() {
+  function buildCustomerPointsGeoJSON() {
     const visibleStations = getFilteredStations();
-    const features = visibleStations
-      .filter((s) => s.zone_coordinates && s.zone_coordinates.length > 0)
-      .map((s) => ({
+    const visibleMap = new Map(visibleStations.map((s) => [s.id, s]));
+    const features = [];
+
+    for (const pt of customerPoints) {
+      const st = visibleMap.get(pt.s);
+      if (!st) continue;
+      features.push({
         type: "Feature",
-        id: s.id,
         properties: {
-          id: s.id,
-          name: s.name,
-          status: s.status,
-          customer_count: s.customer_count,
-          selected: state.selectedStationId === s.id,
-          hovered: state.hoveredStationId === s.id,
+          station_id: st.id,
+          status: st.status,
+          name: pt.n || "",
+          selected: state.selectedStationId === st.id,
         },
         geometry: {
-          type: "Polygon",
-          coordinates: s.zone_coordinates,
+          type: "Point",
+          coordinates: [pt.lon, pt.lat],
         },
-      }));
+      });
+    }
 
     return {
       type: "FeatureCollection",
@@ -442,138 +477,84 @@
     }
   }
 
-  function ensureVectorZoneLayers() {
+  function ensureVectorLayers() {
     if (!mapReady) return;
     localizeMapToVietnamese();
-    const geojson = buildZonesGeoJSON();
+    const custGeoJSON = buildCustomerPointsGeoJSON();
 
-    if (map.getSource("station-zones")) {
-      map.getSource("station-zones").setData(geojson);
-      syncZoneVisibility();
+    if (map.getSource("customer-points")) {
+      map.getSource("customer-points").setData(custGeoJSON);
+      syncCustomerDotsVisibility();
       return;
     }
 
-    // Insert colored fills UNDER street labels so road names remain razor-sharp
-    const beforeLabelId = findFirstSymbolLayerId();
-
-    map.addSource("station-zones", {
+    // 1. All 152 Customer Dots (Semantic Zoom: hidden at far zoom < 13.8, smooth appear & scale at >= 13.8)
+    map.addSource("customer-points", {
       type: "geojson",
-      data: geojson,
+      data: custGeoJSON,
     });
 
-    // 1. Calm, Restrained Area Fill (only outage & scheduled zones tinted; normal stays completely clear)
-    map.addLayer(
-      {
-        id: "zones-fill",
-        type: "fill",
-        source: "station-zones",
-        paint: {
-          "fill-color": [
-            "match",
-            ["get", "status"],
-            "outage",
-            "#c81e1e",
-            "scheduled",
-            "#b45309",
-            "#15803d",
-          ],
-          "fill-opacity": [
-            "case",
-            ["==", ["get", "status"], "outage"],
-            ["case", ["any", ["get", "selected"], ["get", "hovered"]], 0.28, 0.20],
-            ["==", ["get", "status"], "scheduled"],
-            ["case", ["any", ["get", "selected"], ["get", "hovered"]], 0.24, 0.16],
-            ["case", ["any", ["get", "selected"], ["get", "hovered"]], 0.10, 0.0],
-          ],
-        },
+    map.addLayer({
+      id: "customers-dots",
+      type: "circle",
+      source: "customer-points",
+      paint: {
+        "circle-color": [
+          "match",
+          ["get", "status"],
+          "outage",
+          "#c81e1e",
+          "scheduled",
+          "#b45309",
+          "#15803d",
+        ],
+        "circle-radius": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+          13.6,
+          2.6,
+          14.6,
+          4.2,
+          16.0,
+          5.8,
+          18.0,
+          7.4,
+        ],
+        "circle-opacity": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+          13.5,
+          0.0,
+          13.9,
+          0.9,
+          14.8,
+          0.96,
+        ],
+        "circle-stroke-color": "#ffffff",
+        "circle-stroke-width": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+          13.8,
+          0.9,
+          15.5,
+          1.6,
+        ],
+        "circle-stroke-opacity": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+          13.5,
+          0.0,
+          13.9,
+          0.95,
+        ],
       },
-      beforeLabelId
-    );
+    });
 
-    // 2. Subtle Border Halo only when Selected
-    map.addLayer(
-      {
-        id: "zones-glow",
-        type: "line",
-        source: "station-zones",
-        paint: {
-          "line-color": "#111827",
-          "line-width": 4,
-          "line-blur": 2,
-          "line-opacity": ["case", ["get", "selected"], 0.14, 0],
-        },
-      },
-      beforeLabelId
-    );
-
-    // 3. Crisp Solid Vector Border for Outage & Whisper-Quiet Border for Normal Zones
-    map.addLayer(
-      {
-        id: "zones-outline-solid",
-        type: "line",
-        source: "station-zones",
-        filter: ["!=", ["get", "status"], "scheduled"],
-        paint: {
-          "line-color": [
-            "match",
-            ["get", "status"],
-            "outage",
-            "#c81e1e",
-            "#9ca3af",
-          ],
-          "line-width": [
-            "case",
-            ["==", ["get", "status"], "outage"],
-            2.0,
-            0.8,
-          ],
-          "line-opacity": [
-            "case",
-            ["==", ["get", "status"], "outage"],
-            0.88,
-            ["any", ["get", "selected"], ["get", "hovered"]],
-            0.55,
-            0.18,
-          ],
-        },
-      },
-      beforeLabelId
-    );
-
-    // 4. Crisp Dashed Vector Border for Scheduled Outage Zones
-    map.addLayer(
-      {
-        id: "zones-outline-dashed",
-        type: "line",
-        source: "station-zones",
-        filter: ["==", ["get", "status"], "scheduled"],
-        paint: {
-          "line-color": "#b45309",
-          "line-width": 1.9,
-          "line-dasharray": [3, 2],
-          "line-opacity": 0.85,
-        },
-      },
-      beforeLabelId
-    );
-
-    // 5. Crisp EVNCPC Navy Selection Ring
-    map.addLayer(
-      {
-        id: "zones-selected-ring",
-        type: "line",
-        source: "station-zones",
-        filter: ["==", ["get", "selected"], true],
-        paint: {
-          "line-color": "#002992",
-          "line-width": 2.6,
-          "line-opacity": 0.95,
-        },
-      },
-      beforeLabelId
-    );
-
-    // 6. Dashed Feeder Connection Line (Substation -> Selected Customer)
+    // 2. Dashed Feeder Connection Line (Substation -> Selected Customer)
     map.addSource("customer-link", {
       type: "geojson",
       data: { type: "FeatureCollection", features: [] },
@@ -590,82 +571,58 @@
       },
     });
 
-    syncZoneVisibility();
+    syncCustomerDotsVisibility();
     renderCustomerPinAndLink();
   }
 
-  function syncZoneVisibility() {
-    const vis = state.showZones ? "visible" : "none";
-    [
-      "zones-fill",
-      "zones-glow",
-      "zones-outline-solid",
-      "zones-outline-dashed",
-      "zones-selected-ring",
-    ].forEach((lid) => {
-      if (map.getLayer(lid)) {
-        map.setLayoutProperty(lid, "visibility", vis);
-      }
-    });
+  function syncCustomerDotsVisibility() {
+    if (map.getLayer("customers-dots")) {
+      map.setLayoutProperty("customers-dots", "visibility", state.showCustomers ? "visible" : "none");
+    }
   }
 
-  // Interactive Polygon Hover & Click Events
-  map.on("mousemove", "zones-fill", (e) => {
-    if (!e.features || !e.features.length) return;
-    map.getCanvas().style.cursor = "pointer";
-    const props = e.features[0].properties;
-    const s = getStationById(props.id);
-    if (!s) return;
-
-    if (state.hoveredStationId !== s.id) {
-      state.hoveredStationId = s.id;
-      if (map.getSource("station-zones")) {
-        map.getSource("station-zones").setData(buildZonesGeoJSON());
-      }
+  // Interactive Customer Dot Hover (shows ONLY customer name) & Click (opens station detail)
+  map.on("mousemove", "customers-dots", (e) => {
+    if (map.getZoom() < 13.7 || !e.features || !e.features.length) {
+      customerHoverPopup.remove();
+      return;
     }
-
-    const meta = statusMeta(s.status);
-    const extraTime =
-      s.status === "outage"
-        ? `<br/>Dự kiến có điện: <strong>${s.est_restore}</strong>`
-        : s.status === "scheduled"
-        ? `<br/>Lịch: <strong>${s.start_time}</strong>`
-        : "";
-    hoverPopup
-      .setLngLat(e.lngLat)
-      .setHTML(`<strong>Khu vực TBA ${s.name}</strong><br/>${meta.label} · ${s.customer_count} khách hàng${extraTime}`)
+    map.getCanvas().style.cursor = "pointer";
+    const feat = e.features[0];
+    const name = feat.properties && feat.properties.name;
+    if (!name) return;
+    customerHoverPopup
+      .setLngLat(feat.geometry.coordinates)
+      .setText(name)
       .addTo(map);
   });
 
-  map.on("mouseleave", "zones-fill", () => {
+  map.on("mouseleave", "customers-dots", () => {
     map.getCanvas().style.cursor = "";
-    hoverPopup.remove();
-    if (state.hoveredStationId !== null) {
-      state.hoveredStationId = null;
-      if (map.getSource("station-zones")) {
-        map.getSource("station-zones").setData(buildZonesGeoJSON());
-      }
+    customerHoverPopup.remove();
+  });
+
+  map.on("click", "customers-dots", (e) => {
+    if (map.getZoom() < 13.7 || !e.features || !e.features.length) return;
+    const sid = e.features[0].properties && e.features[0].properties.station_id;
+    if (sid) {
+      selectStation(sid, false);
     }
   });
 
-  map.on("click", "zones-fill", (e) => {
-    if (!e.features || !e.features.length) return;
-    const sid = e.features[0].properties.id;
-    if (sid) {
-      selectStation(sid, true);
-    }
-  });
+  map.on("zoom", syncSemanticZoomClass);
 
   map.on("load", () => {
     mapReady = true;
-    ensureVectorZoneLayers();
+    ensureVectorLayers();
     renderMarkers();
     fitVisibleStations(false);
+    syncSemanticZoomClass();
   });
 
   map.on("styledata", () => {
-    if (mapReady && map.isStyleLoaded() && !map.getSource("station-zones")) {
-      ensureVectorZoneLayers();
+    if (mapReady && map.isStyleLoaded() && !map.getSource("customer-points")) {
+      ensureVectorLayers();
     }
   });
 
@@ -678,8 +635,8 @@
 
     map.setStyle(BASEMAP_STYLES[key]);
     map.once("idle", () => {
-      if (!map.getSource("station-zones")) {
-        ensureVectorZoneLayers();
+      if (!map.getSource("customer-points")) {
+        ensureVectorLayers();
       }
     });
   }
@@ -723,26 +680,51 @@
     const bounds = new maplibregl.LngLatBounds();
     targets.forEach((s) => {
       bounds.extend([s.lon, s.lat]);
-      if (s.zone_coordinates && s.zone_coordinates[0]) {
-        s.zone_coordinates[0].forEach((pt) => bounds.extend(pt));
-      }
     });
+
+    // If only 1 station visible, frame its nearby customer dots cleanly
+    if (targets.length === 1) {
+      flyToStationSmart(targets[0], animate);
+      return;
+    }
 
     map.fitBounds(bounds, {
       padding: getMapPadding(),
-      maxZoom: 15.2,
+      maxZoom: 14.8,
       duration: animate ? 650 : 0,
     });
   }
 
-  function flyToStationWithDrawerOffset(s, targetZoom = 15.4) {
+  function flyToStationSmart(s, animate = true) {
     if (!s) return;
-    map.easeTo({
-      center: [s.lon, s.lat],
-      zoom: targetZoom,
-      padding: getMapPadding(),
-      duration: 650,
-    });
+    const bounds = new maplibregl.LngLatBounds();
+    bounds.extend([s.lon, s.lat]);
+
+    // Include customer points within 450m of this station so smart framing never zooms out due to outliers
+    const nearPts = customerPoints.filter(
+      (pt) => pt.s === s.id && haversineMeters(s.lat, s.lon, pt.lat, pt.lon) <= 450
+    );
+    nearPts.forEach((pt) => bounds.extend([pt.lon, pt.lat]));
+
+    if (nearPts.length >= 2) {
+      map.fitBounds(bounds, {
+        padding: {
+          top: 84,
+          bottom: 92,
+          left: 84,
+          right: state.selectedStationId && window.innerWidth > 768 ? 456 : 84,
+        },
+        maxZoom: 16.4,
+        duration: animate ? 650 : 0,
+      });
+    } else {
+      map.easeTo({
+        center: [s.lon, s.lat],
+        zoom: 15.8,
+        padding: getMapPadding(),
+        duration: animate ? 650 : 0,
+      });
+    }
   }
 
   function renderMarkers() {
@@ -750,6 +732,9 @@
     activeMarkers = [];
 
     const visibleStations = getFilteredStations();
+    const counts = stations.map((s) => s.customer_count);
+    const minC = Math.min(...counts, 1);
+    const maxC = Math.max(...counts, 1);
 
     // Sort so outage & selected markers render on top in DOM stacking order
     const ordered = [...visibleStations].sort((a, b) => {
@@ -761,6 +746,8 @@
     ordered.forEach((s) => {
       const meta = statusMeta(s.status);
       const isSelected = state.selectedStationId === s.id;
+      const ratio = maxC > minC ? (s.customer_count - minC) / (maxC - minC) : 0.5;
+      const farSize = Math.round(28 + ratio * 14); // 28px..42px proportional to customer_count
 
       // Smart anti-collision for close northern/southern station pairs
       const hasCloseSouthernNeighbor = visibleStations.some(
@@ -778,9 +765,13 @@
       const el = document.createElement("div");
       el.className = "station-marker-el";
       el.innerHTML = `
-        <div class="station-marker-wrap marker-${s.status} ${isSelected ? "selected" : ""}">
+        <div class="station-marker-wrap marker-${s.status} ${isSelected ? "selected" : ""}" style="--far-size:${farSize}px">
           ${s.status === "outage" ? '<div class="marker-pulse"></div>' : ""}
-          <div class="station-marker-core">${meta.svg}</div>
+          <div class="station-marker-core" title="TBA ${s.name} · ${s.customer_count} khách hàng">
+            ${meta.svg}
+            <span class="marker-far-num">${s.customer_count}</span>
+          </div>
+          <span class="marker-count-badge">${s.customer_count}</span>
           ${labelHtml}
         </div>
       `;
@@ -806,8 +797,7 @@
 
     const emptyFC = { type: "FeatureCollection", features: [] };
     const c = state.matchedCustomer;
-    const hasExactPoint =
-      c && (c.geo_level === "address" || c.geo_level === "street") && c.lat && c.lon;
+    const hasExactPoint = c && c.lat && c.lon;
 
     if (!hasExactPoint) {
       if (mapReady && map.getSource("customer-link")) {
@@ -856,7 +846,7 @@
   }
 
   function renderMapLayers() {
-    ensureVectorZoneLayers();
+    ensureVectorLayers();
     renderMarkers();
     renderCustomerPinAndLink();
   }
@@ -925,10 +915,13 @@
       return;
     }
 
+    const topOutageId = (list.find((x) => x.status === "outage") || {}).id;
+
     els.stationList.innerHTML = list
       .map((s) => {
         const meta = statusMeta(s.status);
         const isSelected = state.selectedStationId === s.id;
+        const isTopImpact = s.status === "outage" && s.id === topOutageId && list.filter((x) => x.status === "outage").length > 1;
         const timeInfo =
           s.status === "outage"
             ? `Dự kiến có điện: <strong>${shortTime(s.est_restore)}</strong>`
@@ -942,6 +935,7 @@
               <div>
                 <div class="record-title">TBA ${s.name}</div>
                 <div class="record-sub">${s.ward}</div>
+                ${isTopImpact ? `<div class="impact-tag">Ảnh hưởng nhiều khách hàng nhất</div>` : ""}
               </div>
               <span class="status-pill ${meta.pillClass}">${meta.label}</span>
             </div>
@@ -1086,6 +1080,11 @@
               ? `<div class="banner-row"><span>Dự kiến cấp điện lại</span><strong>${s.est_restore}</strong></div>`
               : ""
           }
+          ${
+            s.duration_text
+              ? `<div class="banner-row"><span>Thời lượng dự kiến</span><strong>${s.duration_text}</strong></div>`
+              : ""
+          }
           <div class="banner-reason">${s.reason}</div>
           ${stepperHtml}
         </div>
@@ -1096,8 +1095,12 @@
             <div class="meta-tile-val">${wardsDisplay}</div>
           </div>
           <div class="meta-tile">
-            <div class="meta-tile-label">Khách hàng đấu nối</div>
+            <div class="meta-tile-label">Quy mô ảnh hưởng</div>
             <div class="meta-tile-val">${s.customer_count} khách hàng</div>
+          </div>
+          <div class="meta-tile" style="grid-column: 1 / -1;">
+            <div class="meta-tile-label">Định vị khách hàng trên bản đồ</div>
+            <div class="meta-tile-val">${s.geocoded_count || 0}/${s.customer_count} KH theo địa chỉ/tuyến đường · Còn lại phân bố quanh trạm</div>
           </div>
         </div>
 
@@ -1166,15 +1169,13 @@
     renderAll();
     const s = getStationById(stationId);
     if (s && fly) {
-      flyToStationWithDrawerOffset(s, 15.4);
+      flyToStationSmart(s, true);
     }
   }
 
   function focusCustomerAndStation(c, s) {
     if (!s) return;
-    const hasExactPoint =
-      c && (c.geo_level === "address" || c.geo_level === "street") && c.lat && c.lon;
-    if (hasExactPoint) {
+    if (c && c.lat && c.lon) {
       const bounds = new maplibregl.LngLatBounds();
       bounds.extend([s.lon, s.lat]);
       bounds.extend([c.lon, c.lat]);
@@ -1189,17 +1190,7 @@
         duration: 650,
       });
     } else {
-      flyToStationWithDrawerOffset(s, 15.6);
-      if (c) {
-        const reason =
-          c.geo_level === "outside_hq"
-            ? "địa chỉ trụ sở ngoài Đà Nẵng"
-            : "chưa xác minh được vị trí chính xác (địa chỉ kiệt/số lô)";
-        showMapToast(
-          `<strong>${c.name}</strong> (${c.id}): ${reason} — đang hiển thị tại <strong>TBA ${s.name}</strong>.`,
-          5500
-        );
-      }
+      flyToStationSmart(s, true);
     }
   }
 
@@ -1316,6 +1307,7 @@
         document.querySelector('.tab-btn[data-tab="stations"]').click();
       }
       renderAll();
+      fitVisibleStations(true);
     });
   });
 
@@ -1339,10 +1331,10 @@
     fitVisibleStations(true);
   });
 
-  els.toggleZonesBtn.addEventListener("click", () => {
-    state.showZones = !state.showZones;
-    els.toggleZonesBtn.classList.toggle("active", state.showZones);
-    syncZoneVisibility();
+  els.toggleCustomersBtn.addEventListener("click", () => {
+    state.showCustomers = !state.showCustomers;
+    els.toggleCustomersBtn.classList.toggle("active", state.showCustomers);
+    syncCustomerDotsVisibility();
   });
 
   els.toggleLabelsBtn.addEventListener("click", () => {

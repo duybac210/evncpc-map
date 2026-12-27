@@ -894,6 +894,30 @@ body {
 .dot-scheduled { background: var(--ind-plan); }
 .dot-normal { background: var(--ind-normal); }
 
+.legend-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--border-default);
+}
+
+.cust-dot-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+  background: var(--ink-secondary);
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 0 0 1px var(--ink-secondary);
+}
+
+.impact-tag {
+  display: inline-block;
+  margin-top: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ind-outage);
+}
+
 .zone-swatch {
   width: 14px;
   height: 12px;
@@ -1418,8 +1442,8 @@ body {
 }
 
 .station-marker-core {
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   border: 2.5px solid #ffffff;
   display: grid;
@@ -1428,12 +1452,81 @@ body {
   box-shadow: 0 2px 8px rgba(17, 24, 39, 0.28);
   position: relative;
   z-index: 2;
-  transition: transform 0.15s ease;
+  transition: width 0.18s ease, height 0.18s ease, transform 0.15s ease;
 }
 
 .station-marker-core svg {
   width: 13px;
   height: 13px;
+}
+
+.marker-far-num {
+  display: none;
+  font-family: "Be Vietnam Pro", sans-serif;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.marker-count-badge {
+  position: absolute;
+  top: -5px;
+  right: -7px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #111827;
+  color: #ffffff;
+  border: 1.5px solid #ffffff;
+  font-family: "Be Vietnam Pro", sans-serif;
+  font-size: 10px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  z-index: 4;
+  pointer-events: none;
+}
+
+/* Semantic Zoom Tier 1 (Zoom < 13.8): Proportional size circle with customer count, clean overview */
+#map.map-zoom-far .station-marker-core {
+  width: var(--far-size, 32px);
+  height: var(--far-size, 32px);
+}
+
+#map.map-zoom-far .station-marker-core svg {
+  display: none;
+}
+
+#map.map-zoom-far .marker-far-num {
+  display: block;
+}
+
+#map.map-zoom-far .marker-count-badge {
+  display: none;
+}
+
+#map.map-zoom-far .station-marker-wrap:not(.selected) .marker-label {
+  display: none;
+}
+
+.maplibregl-popup.cust-hover-popup .maplibregl-popup-content {
+  background: #111827;
+  color: #ffffff;
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-family: "Be Vietnam Pro", sans-serif;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  box-shadow: var(--shadow-md);
+  pointer-events: none;
+}
+
+.maplibregl-popup.cust-hover-popup .maplibregl-popup-tip {
+  border-top-color: #111827;
+  border-bottom-color: #111827;
 }
 
 .station-marker-wrap.selected .station-marker-core {

@@ -147,11 +147,13 @@
             <span>Toàn vùng</span>
           </button>
 
-          <button id="toggleZonesBtn" class="map-pill-btn active" type="button" title="Ẩn/hiện mảng màu đa giác khu vực cấp điện của từng trạm">
+          <button id="toggleCustomersBtn" class="map-pill-btn active" type="button" title="Ẩn/hiện toàn bộ 152 chấm vị trí khách hàng trên bản đồ">
             <svg class="icon-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2" />
+              <circle cx="8" cy="8" r="3" />
+              <circle cx="17" cy="9" r="2.5" />
+              <circle cx="12" cy="17" r="3" />
             </svg>
-            <span>Vùng mất điện</span>
+            <span>Điểm KH</span>
           </button>
 
           <button id="toggleLabelsBtn" class="map-pill-btn active" type="button" title="Ẩn/hiện nhãn tên trạm biến áp">
@@ -176,9 +178,11 @@
         <div class="map-bottom-bar">
           <div class="map-legend-card">
             <div class="legend-row">
-              <span class="legend-entry"><i class="zone-swatch swatch-outage"></i> Đang mất điện</span>
-              <span class="legend-entry"><i class="zone-swatch swatch-scheduled"></i> Lịch tạm ngừng</span>
+              <span class="legend-entry"><i class="status-dot dot-outage"></i> Đang mất điện</span>
+              <span class="legend-entry"><i class="status-dot dot-scheduled"></i> Lịch tạm ngừng</span>
               <span class="legend-entry"><i class="status-dot dot-normal"></i> Đang ổn định</span>
+              <span class="legend-sep" aria-hidden="true"></span>
+              <span class="legend-entry"><i class="cust-dot-swatch"></i> Điểm khách hàng</span>
             </div>
           </div>
 
