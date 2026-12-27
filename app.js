@@ -780,7 +780,6 @@
           ${s.status === "outage" ? '<div class="marker-pulse"></div>' : ""}
           <div class="station-marker-core" title="TBA ${s.name} · ${s.customer_count} khách hàng">
             ${meta.svg}
-            <span class="marker-far-num">${s.customer_count}</span>
           </div>
           ${labelHtml}
         </div>

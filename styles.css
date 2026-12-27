@@ -1460,51 +1460,10 @@ body {
   height: 13px;
 }
 
-.marker-far-num {
-  display: none;
-  font-family: "Be Vietnam Pro", sans-serif;
-  font-size: 12.5px;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: -0.02em;
-}
-
-.marker-count-badge {
-  position: absolute;
-  top: -5px;
-  right: -7px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: #111827;
-  color: #ffffff;
-  border: 1.5px solid #ffffff;
-  font-family: "Be Vietnam Pro", sans-serif;
-  font-size: 10px;
-  font-weight: 700;
-  display: grid;
-  place-items: center;
-  z-index: 4;
-  pointer-events: none;
-}
-
-/* Semantic Zoom Tier 1 (Zoom < 13.8): Proportional size circle with customer count, clean overview */
+/* Semantic Zoom Tier 1 (Zoom < 13.3): Clean overview — hide long station labels, keep crisp icons */
 #map.map-zoom-far .station-marker-core {
-  width: var(--far-size, 32px);
-  height: var(--far-size, 32px);
-}
-
-#map.map-zoom-far .station-marker-core svg {
-  display: none;
-}
-
-#map.map-zoom-far .marker-far-num {
-  display: block;
-}
-
-#map.map-zoom-far .marker-count-badge {
-  display: none;
+  width: var(--far-size, 28px);
+  height: var(--far-size, 28px);
 }
 
 #map.map-zoom-far .station-marker-wrap:not(.selected) .marker-label {
