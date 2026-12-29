@@ -817,6 +817,7 @@
   function renderMarkers() {
     activeMarkers.forEach((m) => m.remove());
     activeMarkers = [];
+    if (!state.showLabels) return;
 
     const visibleStations = getFilteredStations();
     const counts = stations.map((s) => s.customer_count);
