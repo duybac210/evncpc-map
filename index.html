@@ -82,7 +82,8 @@
             <div class="select-field">
               <label for="unitSelect">Đơn vị điện lực</label>
               <select id="unitSelect">
-                <option value="all" id="unitDefaultOpt">PC Đà Nẵng</option>
+                <option value="all">Tất cả đơn vị (1)</option>
+                <option value="pc_danang" id="unitDefaultOpt">PC Đà Nẵng</option>
               </select>
             </div>
             <div class="select-field">
@@ -100,8 +101,8 @@
         <!-- Navigation Tabs -->
         <div class="nav-tabs" role="tablist">
           <button class="tab-btn active" data-tab="stations" role="tab" aria-selected="true" type="button">
-            <span>Trạm biến áp</span>
-            <span class="tab-badge" id="tabStationsCount">0</span>
+            <span id="tabHierarchyLabel">Đơn vị điện lực</span>
+            <span class="tab-badge" id="tabStationsCount">1</span>
           </button>
           <button class="tab-btn" data-tab="schedules" role="tab" aria-selected="false" type="button">
             <span>Lịch tạm ngừng cấp điện</span>
@@ -109,8 +110,9 @@
           </button>
         </div>
 
-        <!-- Tab 1: Substations -->
+        <!-- Tab 1: Top-Down Hierarchy (Unit -> Ward -> Substations) -->
         <div id="panelStations" class="tab-panel active">
+          <div id="hierarchyNav" class="hierarchy-nav"></div>
           <div class="filter-strip">
             <button class="chip-filter active" data-filter="all" type="button">Tất cả</button>
             <button class="chip-filter" data-filter="outage" type="button">Đang mất điện</button>
@@ -251,6 +253,7 @@
   </div>
 
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin=""></script>
+  <script src="boundaries.js"></script>
   <script src="data.js"></script>
   <script src="app.js"></script>
 </body>

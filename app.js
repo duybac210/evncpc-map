@@ -1,5 +1,6 @@
 (() => {
   const raw = window.EVN_DATA;
+  const boundaries = window.EVN_BOUNDARIES || null;
   if (!raw) {
     alert("Không tìm thấy dữ liệu vận hành (data.js).");
     return;
@@ -122,6 +123,8 @@
   };
 
   const state = {
+    drillLevel: "unit", // "unit" -> "ward" -> "station"
+    unitFilter: "all",
     activeTab: "stations",
     statusFilter: "all",
     scheduleTypeFilter: "all",
@@ -142,13 +145,16 @@
   const els = {
     updatedAtText: document.getElementById("updatedAtText"),
     headerHotline: document.getElementById("headerHotline"),
+    unitSelect: document.getElementById("unitSelect"),
     unitDefaultOpt: document.getElementById("unitDefaultOpt"),
     wardSelect: document.getElementById("wardSelect"),
     searchInput: document.getElementById("searchInput"),
     clearSearchBtn: document.getElementById("clearSearchBtn"),
     customerCard: document.getElementById("customerCard"),
+    tabHierarchyLabel: document.getElementById("tabHierarchyLabel"),
     tabStationsCount: document.getElementById("tabStationsCount"),
     tabSchedulesCount: document.getElementById("tabSchedulesCount"),
+    hierarchyNav: document.getElementById("hierarchyNav"),
     stationList: document.getElementById("stationList"),
     scheduleList: document.getElementById("scheduleList"),
     panelStations: document.getElementById("panelStations"),
@@ -168,9 +174,10 @@
     reportCheckResult: document.getElementById("reportCheckResult"),
   };
 
+  const UNIT_NAME = raw.meta.region.includes("Đà Nẵng") ? "PC Đà Nẵng" : raw.meta.region;
   els.updatedAtText.textContent = `Đồng bộ: ${raw.meta.updated_at}`;
   els.headerHotline.textContent = raw.meta.hotline || "1900 1909";
-  els.unitDefaultOpt.textContent = raw.meta.region.includes("Đà Nẵng") ? "PC Đà Nẵng" : raw.meta.region;
+  els.unitDefaultOpt.textContent = UNIT_NAME;
 
   function formatDateTime(d) {
     const pad = (n) => String(n).padStart(2, "0");
@@ -193,6 +200,7 @@
         short: "Sự cố",
         pillClass: "pill-outage",
         bannerClass: "banner-outage",
+        color: "#dc2626",
         svg: ICONS.outage,
       };
     }
@@ -202,7 +210,18 @@
         short: "Kế hoạch",
         pillClass: "pill-scheduled",
         bannerClass: "banner-scheduled",
+        color: "#d97706",
         svg: ICONS.scheduled,
+      };
+    }
+    if (status === "no_data") {
+      return {
+        label: "Chưa có dữ liệu trạm",
+        short: "Chưa có mẫu",
+        pillClass: "pill-nodata",
+        bannerClass: "banner-normal",
+        color: "#94a3b8",
+        svg: ICONS.normal,
       };
     }
     return {
@@ -210,21 +229,140 @@
       short: "Ổn định",
       pillClass: "pill-normal",
       bannerClass: "banner-normal",
+      color: "#16a34a",
       svg: ICONS.normal,
     };
   }
 
-  function populateWardSelect() {
-    const wardSet = new Set();
+  function medianVal(arr) {
+    if (!arr.length) return 0;
+    const s = [...arr].sort((a, b) => a - b);
+    const mid = Math.floor(s.length / 2);
+    return s.length % 2 !== 0 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+  }
+
+  function aggregateStatus(stationGroup) {
+    if (!stationGroup.length) return "no_data";
+    if (stationGroup.some((s) => s.status === "outage")) return "outage";
+    if (stationGroup.some((s) => s.status === "scheduled")) return "scheduled";
+    return "normal";
+  }
+
+  function getWardBoundaryFeature(wardName) {
+    if (!boundaries || !boundaries.wards || !boundaries.wards.features) return null;
+    return boundaries.wards.features.find((f) => f.properties.name === wardName) || null;
+  }
+
+  function getWardsSummary() {
+    const byWard = new Map();
     stations.forEach((s) => {
-      (s.wards && s.wards.length ? s.wards : [s.ward]).forEach((w) => {
-        if (w && w !== "TP. Đà Nẵng") wardSet.add(w);
-      });
+      const w = s.ward || "TP. Đà Nẵng";
+      if (!byWard.has(w)) byWard.set(w, []);
+      byWard.get(w).push(s);
     });
-    const sorted = Array.from(wardSet).sort((a, b) => a.localeCompare(b, "vi"));
+
+    const allWardNames = new Set(byWard.keys());
+    if (boundaries && boundaries.wards && boundaries.wards.features) {
+      boundaries.wards.features.forEach((f) => {
+        if (f.properties && f.properties.name) allWardNames.add(f.properties.name);
+      });
+    }
+
+    const summaries = [];
+    for (const wardName of allWardNames) {
+      const list = byWard.get(wardName) || [];
+      const bFeat = getWardBoundaryFeature(wardName);
+      const outageCount = list.filter((s) => s.status === "outage").length;
+      const scheduledCount = list.filter((s) => s.status === "scheduled").length;
+      const normalCount = list.filter((s) => s.status === "normal").length;
+      const customerCount = list.reduce((acc, s) => acc + s.customer_count, 0);
+      const outageCustomers = list
+        .filter((s) => s.status === "outage")
+        .reduce((acc, s) => acc + s.customer_count, 0);
+      summaries.push({
+        name: wardName,
+        hasData: list.length > 0,
+        stationCount: list.length,
+        customerCount,
+        outageCustomers,
+        outageCount,
+        scheduledCount,
+        normalCount,
+        status: aggregateStatus(list),
+        lat: list.length
+          ? medianVal(list.map((s) => s.lat))
+          : bFeat
+          ? bFeat.properties.center_lat
+          : 16.052,
+        lon: list.length
+          ? medianVal(list.map((s) => s.lon))
+          : bFeat
+          ? bFeat.properties.center_lon
+          : 108.218,
+        bbox: bFeat ? bFeat.properties.bbox : null,
+        stations: list,
+      });
+    }
+
+    const ord = { outage: 0, scheduled: 1, normal: 2, no_data: 3 };
+    summaries.sort(
+      (a, b) =>
+        ord[a.status] - ord[b.status] ||
+        b.customerCount - a.customerCount ||
+        a.name.localeCompare(b.name, "vi")
+    );
+    return summaries;
+  }
+
+  function getUnitsSummary() {
+    const wards = getWardsSummary();
+    const activeWards = wards.filter((w) => w.hasData);
+    const outageCount = stations.filter((s) => s.status === "outage").length;
+    const scheduledCount = stations.filter((s) => s.status === "scheduled").length;
+    const normalCount = stations.filter((s) => s.status === "normal").length;
+    const customerCount = stations.reduce((acc, s) => acc + s.customer_count, 0);
+    const outageCustomers = stations
+      .filter((s) => s.status === "outage")
+      .reduce((acc, s) => acc + s.customer_count, 0);
+    return [
+      {
+        id: "pc_danang",
+        name: UNIT_NAME,
+        wardCount: wards.length,
+        activeWardCount: activeWards.length,
+        stationCount: stations.length,
+        customerCount,
+        outageCustomers,
+        outageCount,
+        scheduledCount,
+        normalCount,
+        status: aggregateStatus(stations),
+        lat: 16.058,
+        lon: 108.165,
+      },
+    ];
+  }
+
+  function populateWardSelect() {
+    const wards = getWardsSummary();
     els.wardSelect.innerHTML =
-      `<option value="all">Tất cả khu vực (${stations.length} trạm)</option>` +
-      sorted.map((w) => `<option value="${w}">${w}</option>`).join("");
+      `<option value="all">Tất cả phường/xã (${wards.length})</option>` +
+      wards
+        .map((w) =>
+          w.hasData
+            ? `<option value="${w.name}">${w.name} (${w.stationCount} trạm)</option>`
+            : `<option value="${w.name}">${w.name}</option>`
+        )
+        .join("");
+  }
+
+  function syncAreaSelects() {
+    if (els.unitSelect) {
+      els.unitSelect.value = state.drillLevel === "unit" ? "all" : "pc_danang";
+    }
+    if (els.wardSelect) {
+      els.wardSelect.value = state.wardFilter;
+    }
   }
 
   // =========================================================================
@@ -266,13 +404,13 @@
   const map = new maplibregl.Map({
     container: "map",
     style: BASEMAP_STYLES.positron,
-    center: [108.2205, 16.051],
-    zoom: 13.6,
-    minZoom: 11.5,
+    center: [108.155, 16.058],
+    zoom: 10.65,
+    minZoom: 9.8,
     maxZoom: 19,
     maxBounds: [
-      [107.90, 15.90],
-      [108.42, 16.24],
+      [107.68, 15.76],
+      [108.58, 16.36],
     ],
     attributionControl: true,
   });
@@ -286,17 +424,98 @@
     offset: 10,
   });
 
+  const polygonHoverPopup = new maplibregl.Popup({
+    closeButton: false,
+    closeOnClick: false,
+    className: "zone-hover-popup",
+    offset: 12,
+  });
+
   const mapContainerEl = document.getElementById("map");
   let activeMarkers = [];
   let userGpsMarker = null;
   let selectedCustomerMarker = null;
   let toastTimer = null;
   let mapReady = false;
+  let isProgrammaticMove = false;
+  let progMoveTimer = null;
+  let lastManualZoom = 10.65;
+  let hoveredWardFeatureId = null;
+  let hoveredUnitFeatureId = null;
+
+  function runProgrammaticMove(moveFn) {
+    isProgrammaticMove = true;
+    if (progMoveTimer) clearTimeout(progMoveTimer);
+    const finish = () => {
+      isProgrammaticMove = false;
+      if (progMoveTimer) {
+        clearTimeout(progMoveTimer);
+        progMoveTimer = null;
+      }
+      lastManualZoom = map.getZoom();
+      syncSemanticZoomClass();
+    };
+    progMoveTimer = setTimeout(finish, 950);
+    map.once("moveend", finish);
+    moveFn();
+  }
 
   function syncSemanticZoomClass() {
     if (!mapContainerEl) return;
-    const isFar = map.getZoom() < 13.3;
+    const isFar = map.getZoom() < 14.0;
     mapContainerEl.classList.toggle("map-zoom-far", isFar);
+  }
+
+  function handleManualZoomSync() {
+    syncSemanticZoomClass();
+    if (!mapReady || isProgrammaticMove) return;
+    const z = map.getZoom();
+    const zoomingIn = z > lastManualZoom + 0.01;
+    const zoomingOut = z < lastManualZoom - 0.01;
+    let changed = false;
+
+    if (zoomingIn) {
+      if (state.drillLevel === "unit" && z >= 13.55) {
+        state.drillLevel = "station";
+        state.unitFilter = "pc_danang";
+        changed = true;
+      } else if (state.drillLevel === "unit" && z >= 11.25) {
+        state.drillLevel = "ward";
+        state.unitFilter = "pc_danang";
+        changed = true;
+      } else if (state.drillLevel === "ward" && z >= 13.55) {
+        state.drillLevel = "station";
+        state.unitFilter = "pc_danang";
+        changed = true;
+      }
+    } else if (zoomingOut) {
+      if (state.drillLevel === "station" && z < 11.05) {
+        state.drillLevel = "unit";
+        state.unitFilter = "all";
+        state.wardFilter = "all";
+        state.selectedStationId = null;
+        changed = true;
+      } else if (state.drillLevel === "station" && z < 13.05) {
+        state.drillLevel = "ward";
+        state.unitFilter = "pc_danang";
+        state.wardFilter = "all";
+        state.selectedStationId = null;
+        changed = true;
+      } else if (state.drillLevel === "ward" && z < 11.05) {
+        state.drillLevel = "unit";
+        state.unitFilter = "all";
+        state.wardFilter = "all";
+        state.selectedStationId = null;
+        changed = true;
+      }
+    }
+
+    lastManualZoom = z;
+    if (changed) {
+      polygonHoverPopup.remove();
+      syncAreaSelects();
+      renderAll();
+    }
   }
 
   function showMapToast(msg, durationMs = 4500) {
@@ -355,37 +574,48 @@
         });
 
         const inDaNangBounds = lon >= 107.9 && lon <= 108.42 && lat >= 15.9 && lat <= 16.24;
+        if (inDaNangBounds) {
+          state.drillLevel = "station";
+          state.unitFilter = "pc_danang";
+          state.wardFilter = nearest && minDist <= 2500 ? nearest.ward : "all";
+          syncAreaSelects();
+          renderAll();
+        }
         if (inDaNangBounds && nearest) {
-          if (minDist < 300) {
-            // Very close to substation -> street-level detail zoom
+          runProgrammaticMove(() => {
+            if (minDist < 300) {
+              // Very close to substation -> street-level detail zoom
+              map.easeTo({
+                center: [lon, lat],
+                zoom: 16.5,
+                padding: getMapPadding(),
+                duration: 700,
+              });
+            } else {
+              // Smart framing: enclose both user GPS dot and nearest substation
+              const gpsBounds = new maplibregl.LngLatBounds();
+              gpsBounds.extend([lon, lat]);
+              gpsBounds.extend([nearest.lon, nearest.lat]);
+              map.fitBounds(gpsBounds, {
+                padding: {
+                  top: 90,
+                  bottom: 100,
+                  left: 90,
+                  right: state.selectedStationId && window.innerWidth > 768 ? 460 : 90,
+                },
+                maxZoom: 16.2,
+                duration: 700,
+              });
+            }
+          });
+        } else if (inDaNangBounds) {
+          runProgrammaticMove(() => {
             map.easeTo({
               center: [lon, lat],
-              zoom: 16.5,
+              zoom: 15.8,
               padding: getMapPadding(),
               duration: 700,
             });
-          } else {
-            // Smart framing: enclose both user GPS dot and nearest substation
-            const gpsBounds = new maplibregl.LngLatBounds();
-            gpsBounds.extend([lon, lat]);
-            gpsBounds.extend([nearest.lon, nearest.lat]);
-            map.fitBounds(gpsBounds, {
-              padding: {
-                top: 90,
-                bottom: 100,
-                left: 90,
-                right: state.selectedStationId && window.innerWidth > 768 ? 460 : 90,
-              },
-              maxZoom: 16.2,
-              duration: 700,
-            });
-          }
-        } else if (inDaNangBounds) {
-          map.easeTo({
-            center: [lon, lat],
-            zoom: 15.8,
-            padding: getMapPadding(),
-            duration: 700,
           });
         }
 
@@ -445,6 +675,17 @@
     };
   }
 
+  function findWaterLayerId() {
+    const style = map.getStyle();
+    if (!style || !style.layers) return undefined;
+    for (const layer of style.layers) {
+      if (layer.type === "fill" && (layer.id === "water" || layer.id.startsWith("water"))) {
+        return layer.id;
+      }
+    }
+    return undefined;
+  }
+
   function findFirstSymbolLayerId() {
     const style = map.getStyle();
     if (!style || !style.layers) return undefined;
@@ -479,19 +720,230 @@
     }
   }
 
+  function buildUnitBoundaryGeoJSON() {
+    if (!boundaries || !boundaries.unit) return { type: "FeatureCollection", features: [] };
+    const u = getUnitsSummary()[0];
+    const matchesFilter = state.statusFilter === "all" || u.status === state.statusFilter;
+    return {
+      type: "FeatureCollection",
+      features: boundaries.unit.features.map((f, idx) => ({
+        type: "Feature",
+        id: idx + 1,
+        properties: {
+          ...f.properties,
+          status: u.status,
+          station_count: u.stationCount,
+          customer_count: u.customerCount,
+          outage_count: u.outageCount,
+          scheduled_count: u.scheduledCount,
+          outage_customers: u.outageCustomers,
+          ward_count: u.wardCount,
+          active_ward_count: u.activeWardCount,
+          dimmed: !matchesFilter,
+        },
+        geometry: f.geometry,
+      })),
+    };
+  }
+
+  function buildWardsBoundaryGeoJSON() {
+    if (!boundaries || !boundaries.wards) return { type: "FeatureCollection", features: [] };
+    const summaryMap = new Map(getWardsSummary().map((w) => [w.name, w]));
+    return {
+      type: "FeatureCollection",
+      features: boundaries.wards.features.map((f, idx) => {
+        const name = f.properties.name;
+        const w = summaryMap.get(name);
+        const status = w ? w.status : "no_data";
+        const matchesFilter = state.statusFilter === "all" || status === state.statusFilter;
+        const isSelected = state.drillLevel === "station" && state.wardFilter === name;
+        const isOtherInStation =
+          state.drillLevel === "station" && state.wardFilter !== "all" && state.wardFilter !== name;
+        return {
+          type: "Feature",
+          id: idx + 100,
+          properties: {
+            ...f.properties,
+            status,
+            has_data: w ? w.hasData : false,
+            station_count: w ? w.stationCount : 0,
+            customer_count: w ? w.customerCount : 0,
+            outage_count: w ? w.outageCount : 0,
+            scheduled_count: w ? w.scheduledCount : 0,
+            outage_customers: w ? w.outageCustomers : 0,
+            is_selected: isSelected,
+            is_dimmed: !matchesFilter || isOtherInStation,
+          },
+          geometry: f.geometry,
+        };
+      }),
+    };
+  }
+
   function ensureVectorLayers() {
     if (!mapReady) return;
     localizeMapToVietnamese();
     const custGeoJSON = buildCustomerPointsGeoJSON();
+    const unitGeoJSON = buildUnitBoundaryGeoJSON();
+    const wardsGeoJSON = buildWardsBoundaryGeoJSON();
 
     if (map.getSource("customer-points")) {
       map.getSource("customer-points").setData(custGeoJSON);
+      if (map.getSource("admin-unit")) map.getSource("admin-unit").setData(unitGeoJSON);
+      if (map.getSource("admin-wards")) map.getSource("admin-wards").setData(wardsGeoJSON);
+      syncAdminBoundaryLayers();
       syncCustomerDotsVisibility();
       syncHeatmapVisibility();
       return;
     }
 
     const beforeLabelId = findFirstSymbolLayerId();
+    const beforeWaterId = findWaterLayerId() || beforeLabelId;
+
+    // 0a. PowerOutage.us-style Level 1: Đơn vị điện lực (placed BELOW water layer so Sông Hàn & Vịnh Đà Nẵng mask water overhangs cleanly!)
+    map.addSource("admin-unit", { type: "geojson", data: unitGeoJSON });
+    map.addLayer(
+      {
+        id: "admin-unit-fill",
+        type: "fill",
+        source: "admin-unit",
+        paint: {
+          "fill-color": [
+            "match",
+            ["get", "status"],
+            "outage",
+            "#ef4444",
+            "scheduled",
+            "#f59e0b",
+            "#22c55e",
+          ],
+          "fill-opacity": [
+            "case",
+            ["boolean", ["get", "dimmed"], false],
+            0.03,
+            ["boolean", ["feature-state", "hover"], false],
+            0.22,
+            0.13,
+          ],
+        },
+      },
+      beforeWaterId
+    );
+    map.addLayer(
+      {
+        id: "admin-unit-line",
+        type: "line",
+        source: "admin-unit",
+        paint: {
+          "line-color": [
+            "match",
+            ["get", "status"],
+            "outage",
+            "#b91c1c",
+            "scheduled",
+            "#b45309",
+            "#15803d",
+          ],
+          "line-width": ["case", ["boolean", ["feature-state", "hover"], false], 2.2, 1.4],
+          "line-opacity": 0.65,
+        },
+      },
+      beforeWaterId
+    );
+
+    // 0b. PowerOutage.us-style Level 2 & 3: All 15 Da Nang Wards/Communes (clipped cleanly by water layer!)
+    map.addSource("admin-wards", { type: "geojson", data: wardsGeoJSON });
+    map.addLayer(
+      {
+        id: "admin-wards-fill",
+        type: "fill",
+        source: "admin-wards",
+        paint: {
+          "fill-color": [
+            "match",
+            ["get", "status"],
+            "outage",
+            "#ef4444",
+            "scheduled",
+            "#f59e0b",
+            "normal",
+            "#22c55e",
+            "#94a3b8",
+          ],
+          "fill-opacity": [
+            "case",
+            ["boolean", ["get", "is_selected"], false],
+            0.03,
+            ["boolean", ["get", "is_dimmed"], false],
+            0.02,
+            ["boolean", ["feature-state", "hover"], false],
+            ["case", ["boolean", ["get", "has_data"], false], 0.28, 0.11],
+            ["case", ["boolean", ["get", "has_data"], false], 0.16, 0.045],
+          ],
+        },
+      },
+      beforeWaterId
+    );
+    // Subtle white casing under ward boundaries for clean separation
+    map.addLayer(
+      {
+        id: "admin-wards-casing",
+        type: "line",
+        source: "admin-wards",
+        paint: {
+          "line-color": "#ffffff",
+          "line-width": ["case", ["boolean", ["get", "is_selected"], false], 3.0, 1.5],
+          "line-opacity": 0.65,
+        },
+      },
+      beforeWaterId
+    );
+    map.addLayer(
+      {
+        id: "admin-wards-line",
+        type: "line",
+        source: "admin-wards",
+        paint: {
+          "line-color": [
+            "case",
+            ["boolean", ["get", "is_selected"], false],
+            "#002992",
+            ["boolean", ["feature-state", "hover"], false],
+            "#002992",
+            [
+              "match",
+              ["get", "status"],
+              "outage",
+              "#b91c1c",
+              "scheduled",
+              "#b45309",
+              "normal",
+              "#15803d",
+              "#94a3b8",
+            ],
+          ],
+          "line-width": [
+            "case",
+            ["boolean", ["get", "is_selected"], false],
+            2.0,
+            ["boolean", ["feature-state", "hover"], false],
+            1.9,
+            ["boolean", ["get", "has_data"], false],
+            1.1,
+            0.75,
+          ],
+          "line-opacity": [
+            "case",
+            ["boolean", ["get", "is_selected"], false],
+            0.85,
+            ["boolean", ["get", "is_dimmed"], false],
+            0.3,
+            0.62,
+          ],
+        },
+      },
+      beforeWaterId
+    );
 
     // 1. Customer Points GeoJSON Source (powers both Heatmap at far zoom & Dots at close zoom)
     map.addSource("customer-points", {
@@ -640,26 +1092,154 @@
       },
     });
 
+    syncAdminBoundaryLayers();
     syncHeatmapVisibility();
     syncCustomerDotsVisibility();
     renderCustomerPinAndLink();
   }
 
+  function syncAdminBoundaryLayers() {
+    const showUnit = state.drillLevel === "unit";
+    const showWards = state.drillLevel === "ward" || state.drillLevel === "station";
+    ["admin-unit-fill", "admin-unit-line"].forEach((id) => {
+      if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", showUnit ? "visible" : "none");
+    });
+    ["admin-wards-fill", "admin-wards-casing", "admin-wards-line"].forEach((id) => {
+      if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", showWards ? "visible" : "none");
+    });
+
+    // At Level 3 (station), keep ward borders crisp but fade fill opacity down so street map & heatmap shine
+    if (map.getLayer("admin-wards-fill")) {
+      if (state.drillLevel === "station") {
+        map.setPaintProperty("admin-wards-fill", "fill-opacity", [
+          "case",
+          ["boolean", ["get", "is_selected"], false],
+          0.03,
+          0.015,
+        ]);
+      } else {
+        map.setPaintProperty("admin-wards-fill", "fill-opacity", [
+          "case",
+          ["boolean", ["get", "is_dimmed"], false],
+          0.02,
+          ["boolean", ["feature-state", "hover"], false],
+          ["case", ["boolean", ["get", "has_data"], false], 0.28, 0.11],
+          ["case", ["boolean", ["get", "has_data"], false], 0.16, 0.045],
+        ]);
+      }
+    }
+  }
+
+  // Interactive Hover & Click on Level 1 Unit Polygon (PC Đà Nẵng)
+  map.on("mousemove", "admin-unit-fill", (e) => {
+    if (state.drillLevel !== "unit" || !e.features || !e.features.length) return;
+    map.getCanvas().style.cursor = "pointer";
+    const feat = e.features[0];
+    if (hoveredUnitFeatureId !== null && hoveredUnitFeatureId !== feat.id) {
+      map.setFeatureState({ source: "admin-unit", id: hoveredUnitFeatureId }, { hover: false });
+    }
+    hoveredUnitFeatureId = feat.id;
+    map.setFeatureState({ source: "admin-unit", id: hoveredUnitFeatureId }, { hover: true });
+
+    const p = feat.properties;
+    const meta = statusMeta(p.status);
+    polygonHoverPopup
+      .setLngLat(e.lngLat)
+      .setHTML(`
+        <div class="poly-tip-title">${p.name}</div>
+        <div class="poly-tip-status"><i class="poly-tip-dot" style="background:${meta.color}"></i>${meta.label}</div>
+        <div class="poly-tip-meta">
+          ${p.ward_count} phường/xã · ${p.station_count} trạm mẫu · ${p.customer_count} KH<br/>
+          <strong>${p.outage_count}</strong> sự cố (${p.outage_customers} KH) · <strong>${p.scheduled_count}</strong> lịch cắt
+        </div>
+        <div class="poly-tip-cta">Nhấn để xem ranh giới các phường →</div>
+      `)
+      .addTo(map);
+  });
+
+  map.on("mouseleave", "admin-unit-fill", () => {
+    if (hoveredUnitFeatureId !== null && map.getSource("admin-unit")) {
+      map.setFeatureState({ source: "admin-unit", id: hoveredUnitFeatureId }, { hover: false });
+    }
+    hoveredUnitFeatureId = null;
+    map.getCanvas().style.cursor = "";
+    polygonHoverPopup.remove();
+  });
+
+  map.on("click", "admin-unit-fill", () => {
+    if (state.drillLevel !== "unit") return;
+    polygonHoverPopup.remove();
+    drillToUnit("pc_danang", true);
+  });
+
+  // Interactive Hover & Click on Level 2 Ward Polygons (All 15 Da Nang Wards)
+  map.on("mousemove", "admin-wards-fill", (e) => {
+    if (state.drillLevel !== "ward" || !e.features || !e.features.length) {
+      if (state.drillLevel !== "unit") polygonHoverPopup.remove();
+      return;
+    }
+    map.getCanvas().style.cursor = "pointer";
+    const feat = e.features[0];
+    if (hoveredWardFeatureId !== null && hoveredWardFeatureId !== feat.id) {
+      map.setFeatureState({ source: "admin-wards", id: hoveredWardFeatureId }, { hover: false });
+    }
+    hoveredWardFeatureId = feat.id;
+    map.setFeatureState({ source: "admin-wards", id: hoveredWardFeatureId }, { hover: true });
+
+    const p = feat.properties;
+    const meta = statusMeta(p.status);
+    const hasData = p.has_data === true || p.has_data === "true";
+    const detailLine = hasData
+      ? `${p.station_count} trạm biến áp · ${p.customer_count} khách hàng<br/><strong>${p.outage_count}</strong> sự cố · <strong>${p.scheduled_count}</strong> lịch cắt`
+      : `Khu vực thuộc ${UNIT_NAME}<br/>Chưa có trạm mẫu trong dữ liệu minh họa`;
+    const ctaLine = hasData
+      ? `<div class="poly-tip-cta">Nhấn để xem ${p.station_count} trạm biến áp →</div>`
+      : `<div class="poly-tip-cta">Nhấn để phóng to ranh giới khu vực →</div>`;
+
+    polygonHoverPopup
+      .setLngLat(e.lngLat)
+      .setHTML(`
+        <div class="poly-tip-title">${p.name}</div>
+        <div class="poly-tip-status"><i class="poly-tip-dot" style="background:${meta.color}"></i>${meta.label}</div>
+        <div class="poly-tip-meta">${detailLine}</div>
+        ${ctaLine}
+      `)
+      .addTo(map);
+  });
+
+  map.on("mouseleave", "admin-wards-fill", () => {
+    if (hoveredWardFeatureId !== null && map.getSource("admin-wards")) {
+      map.setFeatureState({ source: "admin-wards", id: hoveredWardFeatureId }, { hover: false });
+    }
+    hoveredWardFeatureId = null;
+    map.getCanvas().style.cursor = "";
+    polygonHoverPopup.remove();
+  });
+
+  map.on("click", "admin-wards-fill", (e) => {
+    if (state.drillLevel !== "ward" || !e.features || !e.features.length) return;
+    const wName = e.features[0].properties && e.features[0].properties.name;
+    polygonHoverPopup.remove();
+    if (wName) drillToWard(wName, true);
+  });
+
   function syncHeatmapVisibility() {
     if (map.getLayer("customers-heatmap")) {
-      map.setLayoutProperty("customers-heatmap", "visibility", state.showHeatmap ? "visible" : "none");
+      const vis = state.drillLevel === "station" && state.showHeatmap ? "visible" : "none";
+      map.setLayoutProperty("customers-heatmap", "visibility", vis);
     }
   }
 
   function syncCustomerDotsVisibility() {
     if (map.getLayer("customers-dots")) {
-      map.setLayoutProperty("customers-dots", "visibility", state.showCustomers ? "visible" : "none");
+      const vis = state.drillLevel === "station" && state.showCustomers ? "visible" : "none";
+      map.setLayoutProperty("customers-dots", "visibility", vis);
     }
   }
 
   // Interactive Customer Dot Hover (shows ONLY customer name) & Click (opens station detail)
   map.on("mousemove", "customers-dots", (e) => {
-    if (map.getZoom() < 13.7 || !e.features || !e.features.length) {
+    if (state.drillLevel !== "station" || map.getZoom() < 13.7 || !e.features || !e.features.length) {
       customerHoverPopup.remove();
       return;
     }
@@ -679,20 +1259,20 @@
   });
 
   map.on("click", "customers-dots", (e) => {
-    if (map.getZoom() < 13.7 || !e.features || !e.features.length) return;
+    if (state.drillLevel !== "station" || map.getZoom() < 13.7 || !e.features || !e.features.length) return;
     const sid = e.features[0].properties && e.features[0].properties.station_id;
     if (sid) {
       selectStation(sid, false);
     }
   });
 
-  map.on("zoom", syncSemanticZoomClass);
+  map.on("zoom", handleManualZoomSync);
 
   map.on("load", () => {
     mapReady = true;
+    lastManualZoom = map.getZoom();
     ensureVectorLayers();
     renderMarkers();
-    fitVisibleStations(false);
     syncSemanticZoomClass();
   });
 
@@ -723,8 +1303,7 @@
 
   function stationMatchesWard(s) {
     if (state.wardFilter === "all") return true;
-    const list = s.wards && s.wards.length ? s.wards : [s.ward];
-    return list.includes(state.wardFilter);
+    return s.ward === state.wardFilter;
   }
 
   function getFilteredStations() {
@@ -753,22 +1332,106 @@
     const targets = list.length ? list : stations;
     if (!targets.length) return;
 
+    // If only 1 station visible, frame its nearby customer dots cleanly at ward/station overview
+    if (targets.length === 1) {
+      runProgrammaticMove(() => {
+        map.easeTo({
+          center: [targets[0].lon, targets[0].lat],
+          zoom: 14.5,
+          padding: getMapPadding(),
+          duration: animate ? 650 : 0,
+        });
+      });
+      return;
+    }
+
     const bounds = new maplibregl.LngLatBounds();
     targets.forEach((s) => {
       bounds.extend([s.lon, s.lat]);
     });
 
-    // If only 1 station visible, frame its nearby customer dots cleanly
-    if (targets.length === 1) {
-      flyToStationSmart(targets[0], animate);
-      return;
-    }
-
-    map.fitBounds(bounds, {
-      padding: getMapPadding(),
-      maxZoom: 14.8,
-      duration: animate ? 650 : 0,
+    runProgrammaticMove(() => {
+      map.fitBounds(bounds, {
+        padding: getMapPadding(),
+        maxZoom: 14.8,
+        duration: animate ? 650 : 0,
+      });
     });
+  }
+
+  function drillToRoot(animate = true) {
+    state.drillLevel = "unit";
+    state.unitFilter = "all";
+    state.wardFilter = "all";
+    state.selectedStationId = null;
+    state.matchedCustomer = null;
+    polygonHoverPopup.remove();
+    syncAreaSelects();
+    renderAll();
+    if (mapReady) {
+      runProgrammaticMove(() => {
+        map.easeTo({
+          center: [108.155, 16.058],
+          zoom: 10.65,
+          padding: { top: 40, bottom: 40, left: 40, right: 40 },
+          duration: animate ? 650 : 0,
+        });
+      });
+    }
+  }
+
+  function drillToUnit(unitId = "pc_danang", animate = true) {
+    state.drillLevel = "ward";
+    state.unitFilter = unitId;
+    state.wardFilter = "all";
+    state.selectedStationId = null;
+    state.matchedCustomer = null;
+    polygonHoverPopup.remove();
+    syncAreaSelects();
+    renderAll();
+    if (mapReady) {
+      runProgrammaticMove(() => {
+        map.easeTo({
+          center: [108.185, 16.052],
+          zoom: 11.75,
+          padding: { top: 48, bottom: 56, left: 48, right: 48 },
+          duration: animate ? 650 : 0,
+        });
+      });
+    }
+  }
+
+  function drillToWard(wardName, animate = true) {
+    state.drillLevel = "station";
+    state.unitFilter = "pc_danang";
+    state.wardFilter = wardName || "all";
+    state.selectedStationId = null;
+    state.matchedCustomer = null;
+    polygonHoverPopup.remove();
+    syncAreaSelects();
+    renderAll();
+    if (mapReady) {
+      const bFeat = wardName && wardName !== "all" ? getWardBoundaryFeature(wardName) : null;
+      const wardStations = getFilteredStations();
+      if (wardStations.length) {
+        fitVisibleStations(animate);
+      } else if (bFeat && bFeat.properties && bFeat.properties.bbox) {
+        const [minLon, minLat, maxLon, maxLat] = bFeat.properties.bbox;
+        runProgrammaticMove(() => {
+          map.fitBounds(
+            [
+              [minLon, minLat],
+              [maxLon, maxLat],
+            ],
+            {
+              padding: getMapPadding(),
+              maxZoom: 14.4,
+              duration: animate ? 650 : 0,
+            }
+          );
+        });
+      }
+    }
   }
 
   function flyToStationSmart(s, animate = true) {
@@ -782,41 +1445,53 @@
     );
     nearPts.forEach((pt) => bounds.extend([pt.lon, pt.lat]));
 
-    if (nearPts.length >= 2) {
-      map.fitBounds(bounds, {
-        padding: {
-          top: 84,
-          bottom: 92,
-          left: 84,
-          right: state.selectedStationId && window.innerWidth > 768 ? 456 : 84,
-        },
-        maxZoom: 16.4,
-        duration: animate ? 650 : 0,
-      });
-      // Guarantee station click always zooms into detail tier (>= 14.8) so icons & customer dots are crisp
-      map.once("moveend", () => {
-        if (map.getZoom() < 14.8) {
-          map.easeTo({
-            center: [s.lon, s.lat],
-            zoom: 15.2,
-            padding: getMapPadding(),
-            duration: 350,
-          });
-        }
-      });
-    } else {
-      map.easeTo({
-        center: [s.lon, s.lat],
-        zoom: 15.8,
-        padding: getMapPadding(),
-        duration: animate ? 650 : 0,
-      });
-    }
+    runProgrammaticMove(() => {
+      if (nearPts.length >= 2) {
+        map.fitBounds(bounds, {
+          padding: {
+            top: 84,
+            bottom: 92,
+            left: 84,
+            right: state.selectedStationId && window.innerWidth > 768 ? 456 : 84,
+          },
+          maxZoom: 16.4,
+          duration: animate ? 650 : 0,
+        });
+        // Guarantee station click always zooms into detail tier (>= 14.8) so icons & customer dots are crisp
+        map.once("moveend", () => {
+          if (map.getZoom() < 14.8) {
+            runProgrammaticMove(() => {
+              map.easeTo({
+                center: [s.lon, s.lat],
+                zoom: 15.2,
+                padding: getMapPadding(),
+                duration: 350,
+              });
+            });
+          }
+        });
+      } else {
+        map.easeTo({
+          center: [s.lon, s.lat],
+          zoom: 15.8,
+          padding: getMapPadding(),
+          duration: animate ? 650 : 0,
+        });
+      }
+    });
   }
 
   function renderMarkers() {
     activeMarkers.forEach((m) => m.remove());
     activeMarkers = [];
+    customerHoverPopup.remove();
+
+    // Levels 1 & 2 (Unit & Ward): Pure PowerOutage.us choropleth polygons + hover tooltips (no floating badges)
+    if (state.drillLevel === "unit" || state.drillLevel === "ward") {
+      return;
+    }
+
+    // Level 3: Từng Trạm biến áp (Substation Detail)
     if (!state.showLabels) return;
 
     const visibleStations = getFilteredStations();
@@ -945,8 +1620,67 @@
     const outageList = scoped.filter((s) => s.status === "outage");
     const schedList = scoped.filter((s) => s.status === "scheduled");
 
-    els.tabStationsCount.textContent = getFilteredStations().length;
+    if (state.drillLevel === "unit") {
+      const units = getUnitsSummary().filter(
+        (u) => state.statusFilter === "all" || u.status === state.statusFilter
+      );
+      if (els.tabHierarchyLabel) els.tabHierarchyLabel.textContent = "Đơn vị điện lực";
+      els.tabStationsCount.textContent = units.length;
+    } else if (state.drillLevel === "ward") {
+      const wards = getWardsSummary().filter(
+        (w) => state.statusFilter === "all" || w.status === state.statusFilter
+      );
+      if (els.tabHierarchyLabel) els.tabHierarchyLabel.textContent = "Phường / Khu vực";
+      els.tabStationsCount.textContent = wards.length;
+    } else {
+      if (els.tabHierarchyLabel) els.tabHierarchyLabel.textContent = "Trạm biến áp";
+      els.tabStationsCount.textContent = getFilteredStations().length;
+    }
+
     els.tabSchedulesCount.textContent = outageList.length + schedList.length;
+  }
+
+  function renderHierarchyNav() {
+    if (!els.hierarchyNav) return;
+    if (state.drillLevel === "unit") {
+      els.hierarchyNav.innerHTML = `
+        <div class="crumb-trail">
+          <span class="crumb-current">Cấp 1/3: Đơn vị điện lực</span>
+        </div>
+        <span class="crumb-sep">Chọn đơn vị để xem phường</span>
+      `;
+      return;
+    }
+
+    if (state.drillLevel === "ward") {
+      els.hierarchyNav.innerHTML = `
+        <div class="crumb-trail">
+          <button type="button" class="crumb-btn" data-nav="root">Đơn vị</button>
+          <span class="crumb-sep">›</span>
+          <span class="crumb-current">${UNIT_NAME}</span>
+        </div>
+        <button type="button" class="level-back-btn" data-nav="root">← Cấp đơn vị</button>
+      `;
+    } else {
+      const wardLabel = state.wardFilter === "all" ? "Tất cả phường" : state.wardFilter;
+      els.hierarchyNav.innerHTML = `
+        <div class="crumb-trail">
+          <button type="button" class="crumb-btn" data-nav="root">Đơn vị</button>
+          <span class="crumb-sep">›</span>
+          <button type="button" class="crumb-btn" data-nav="unit">${UNIT_NAME}</button>
+          <span class="crumb-sep">›</span>
+          <span class="crumb-current">${wardLabel}</span>
+        </div>
+        <button type="button" class="level-back-btn" data-nav="unit">← Cấp phường</button>
+      `;
+    }
+
+    els.hierarchyNav.querySelectorAll("[data-nav]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (btn.dataset.nav === "root") drillToRoot(true);
+        else if (btn.dataset.nav === "unit") drillToUnit("pc_danang", true);
+      });
+    });
   }
 
   function renderCustomerCard() {
@@ -995,6 +1729,104 @@
   }
 
   function renderStationList() {
+    renderHierarchyNav();
+
+    // Level 1: Đơn vị điện lực
+    if (state.drillLevel === "unit") {
+      const units = getUnitsSummary().filter(
+        (u) => state.statusFilter === "all" || u.status === state.statusFilter
+      );
+      if (!units.length) {
+        els.stationList.innerHTML = `<div class="empty-state">Không có đơn vị điện lực nào khớp bộ lọc trạng thái.</div>`;
+        return;
+      }
+      els.stationList.innerHTML = units
+        .map((u) => {
+          const meta = statusMeta(u.status);
+          const breakdown = [];
+          if (u.outageCount) breakdown.push(`<strong>${u.outageCount}</strong> sự cố`);
+          if (u.scheduledCount) breakdown.push(`<strong>${u.scheduledCount}</strong> lịch cắt`);
+          const detailText = breakdown.length ? breakdown.join(" · ") : "Tất cả trạm ổn định";
+
+          return `
+            <article class="station-card" data-unit-id="${u.id}">
+              <div class="card-row-top">
+                <div>
+                  <div class="record-title">${u.name}</div>
+                  <div class="record-sub">${u.wardCount} phường · ${u.stationCount} trạm biến áp</div>
+                </div>
+                <span class="status-pill ${meta.pillClass}">${meta.label}</span>
+              </div>
+              <div class="card-row-meta">
+                <span class="meta-inline">${ICONS.users} ${u.customerCount} khách hàng</span>
+                <span class="drill-hint">${detailText} →</span>
+              </div>
+            </article>
+          `;
+        })
+        .join("");
+
+      els.stationList.querySelectorAll("[data-unit-id]").forEach((card) => {
+        card.addEventListener("click", () => drillToUnit(card.dataset.unitId, true));
+      });
+      return;
+    }
+
+    // Level 2: Phường / Khu vực (3 wards with active data on top + 12 other Da Nang wards below)
+    if (state.drillLevel === "ward") {
+      const wards = getWardsSummary().filter(
+        (w) => state.statusFilter === "all" || w.status === state.statusFilter
+      );
+      if (!wards.length) {
+        els.stationList.innerHTML = `<div class="empty-state">Không có phường nào khớp bộ lọc trạng thái.</div>`;
+        return;
+      }
+
+      const activeWards = wards.filter((w) => w.hasData);
+      const otherWards = wards.filter((w) => !w.hasData);
+
+      const renderWardCard = (w) => {
+        const meta = statusMeta(w.status);
+        const breakdown = [];
+        if (w.outageCount) breakdown.push(`<strong>${w.outageCount}</strong> sự cố`);
+        if (w.scheduledCount) breakdown.push(`<strong>${w.scheduledCount}</strong> lịch cắt`);
+        const detailText = w.hasData
+          ? breakdown.length
+            ? `${breakdown.join(" · ")} →`
+            : `Vận hành bình thường →`
+          : `Xem ranh giới →`;
+
+        return `
+          <article class="station-card ${w.hasData ? "" : "ward-muted"}" data-ward-name="${w.name}">
+            <div class="card-row-top">
+              <div>
+                <div class="record-title">${w.name}</div>
+                <div class="record-sub">${w.hasData ? `${UNIT_NAME} · ${w.stationCount} trạm biến áp` : `${UNIT_NAME} · Chưa có trạm mẫu`}</div>
+              </div>
+              <span class="status-pill ${meta.pillClass}">${meta.label}</span>
+            </div>
+            <div class="card-row-meta">
+              <span class="meta-inline">${ICONS.users} ${w.customerCount} khách hàng</span>
+              <span class="drill-hint">${detailText}</span>
+            </div>
+          </article>
+        `;
+      };
+
+      let html = activeWards.map(renderWardCard).join("");
+      if (otherWards.length) {
+        html += `<div class="ward-group-divider">Các phường/xã khác tại Đà Nẵng (${otherWards.length})</div>`;
+        html += otherWards.map(renderWardCard).join("");
+      }
+      els.stationList.innerHTML = html;
+
+      els.stationList.querySelectorAll("[data-ward-name]").forEach((card) => {
+        card.addEventListener("click", () => drillToWard(card.dataset.wardName, true));
+      });
+      return;
+    }
+
+    // Level 3: Từng Trạm biến áp
     const list = getFilteredStations();
     if (!list.length) {
       els.stationList.innerHTML = `<div class="empty-state">Không có trạm biến áp nào khớp điều kiện tra cứu.</div>`;
@@ -1030,7 +1862,7 @@
       })
       .join("");
 
-    els.stationList.querySelectorAll(".station-card").forEach((card) => {
+    els.stationList.querySelectorAll(".station-card[data-id]").forEach((card) => {
       card.addEventListener("click", () => selectStation(card.dataset.id, true));
     });
   }
@@ -1236,6 +2068,8 @@
   }
 
   function selectStation(stationId, fly = true) {
+    const s = getStationById(stationId);
+    if (!s) return;
     if (state.selectedStationId !== stationId) {
       state.drawerCustQuery = "";
       if (state.matchedCustomer && state.matchedCustomer.station_id !== stationId) {
@@ -1243,10 +2077,15 @@
         state.matchedCustomersList = [];
       }
     }
+    state.drillLevel = "station";
+    state.unitFilter = "pc_danang";
+    if (state.wardFilter === "all") {
+      state.wardFilter = s.ward;
+    }
     state.selectedStationId = stationId;
+    syncAreaSelects();
     renderAll();
-    const s = getStationById(stationId);
-    if (s && fly) {
+    if (fly) {
       flyToStationSmart(s, true);
     }
   }
@@ -1257,15 +2096,17 @@
       const bounds = new maplibregl.LngLatBounds();
       bounds.extend([s.lon, s.lat]);
       bounds.extend([c.lon, c.lat]);
-      map.fitBounds(bounds, {
-        padding: {
-          top: 90,
-          bottom: 100,
-          left: 90,
-          right: state.selectedStationId && window.innerWidth > 768 ? 460 : 90,
-        },
-        maxZoom: 17.5,
-        duration: 650,
+      runProgrammaticMove(() => {
+        map.fitBounds(bounds, {
+          padding: {
+            top: 90,
+            bottom: 100,
+            left: 90,
+            right: state.selectedStationId && window.innerWidth > 768 ? 460 : 90,
+          },
+          maxZoom: 17.5,
+          duration: 650,
+        });
       });
     } else {
       flyToStationSmart(s, true);
@@ -1283,16 +2124,29 @@
     state.matchedCustomersList = [];
 
     if (exactCust) {
+      const st = getStationById(exactCust.station_id);
       state.statusFilter = "all";
-      state.wardFilter = "all";
-      els.wardSelect.value = "all";
+      state.drillLevel = "station";
+      state.unitFilter = "pc_danang";
+      state.wardFilter = st ? st.ward : "all";
+      syncAreaSelects();
       syncFilterChips();
       state.selectedStationId = exactCust.station_id;
       renderAll();
-      const st = getStationById(exactCust.station_id);
       if (st) focusCustomerAndStation(exactCust, st);
       return;
     }
+
+    if (q) {
+      state.drillLevel = "station";
+      state.unitFilter = "pc_danang";
+      state.wardFilter = "all";
+      syncAreaSelects();
+      renderAll();
+      fitVisibleStations(true);
+      return;
+    }
+
     renderAll();
   }
 
@@ -1351,12 +2205,23 @@
     handleSearch("");
   });
 
+  if (els.unitSelect) {
+    els.unitSelect.addEventListener("change", (e) => {
+      if (e.target.value === "all") {
+        drillToRoot(true);
+      } else {
+        drillToUnit(e.target.value, true);
+      }
+    });
+  }
+
   els.wardSelect.addEventListener("change", (e) => {
-    state.wardFilter = e.target.value;
-    state.matchedCustomer = null;
-    state.selectedStationId = null;
-    renderAll();
-    fitVisibleStations(true);
+    const val = e.target.value;
+    if (val === "all") {
+      drillToUnit("pc_danang", true);
+    } else {
+      drillToWard(val, true);
+    }
   });
 
   document.querySelectorAll(".bm-btn").forEach((btn) => {
@@ -1385,7 +2250,9 @@
         document.querySelector('.tab-btn[data-tab="stations"]').click();
       }
       renderAll();
-      fitVisibleStations(true);
+      if (state.drillLevel === "station") {
+        fitVisibleStations(true);
+      }
     });
   });
 
@@ -1400,13 +2267,9 @@
   });
 
   els.fitAllBtn.addEventListener("click", () => {
-    state.wardFilter = "all";
-    els.wardSelect.value = "all";
     state.statusFilter = "all";
-    state.selectedStationId = null;
     syncFilterChips();
-    renderAll();
-    fitVisibleStations(true);
+    drillToRoot(true);
   });
 
   els.toggleHeatmapBtn.addEventListener("click", () => {
@@ -1448,6 +2311,7 @@
 
   // Boot UI immediately while WebGL map tiles load
   populateWardSelect();
+  syncAreaSelects();
   renderSummaryCounts();
   renderStationList();
   renderScheduleList();
